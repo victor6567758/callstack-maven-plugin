@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>local.callgraph</groupId>
+    <artifactId>callgraph-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>callgraph-collector</artifactId>
+  <packaging>jar</packaging>
+
+  <name>Callgraph Collector</name>
+  <description>
+    The recorder: Kieker writer, AspectJ probe and call tree aggregation. It is loaded into the JVM
+    of the tests that are measured, so it must run on old Java versions.
+  </description>
+
+  <properties>
+    <maven.compiler.release>11</maven.compiler.release>
+    <!-- The tests run in the Maven JVM, they may use newer language features. -->
+    <maven.compiler.testRelease>21</maven.compiler.testRelease>
+  </properties>
+
+  <dependencies>
+    <!-- On the classpath of the measured tests at runtime; the plugin hands the jars over. -->
+    <dependency>
+      <groupId>net.kieker-monitoring</groupId>
+      <artifactId>kieker</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jctools</groupId>
+      <artifactId>jctools-core</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <!-- The agent; it contains the AspectJ annotations the probe uses. -->
+    <dependency>
+      <groupId>org.aspectj</groupId>
+      <artifactId>aspectjweaver</artifactId>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

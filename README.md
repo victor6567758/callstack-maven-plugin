@@ -41,7 +41,7 @@ analysis goals: `callgraph.dryRun=true` shows what would happen and changes noth
 ```bash
 make install           # build, run the unit tests, install into ~/.m2
 make enable-prefix     # optional, once: lets you type  mvn callgraph:...  (adds a pluginGroup to ~/.m2/settings.xml, keeps a backup)
-make cli               # optional: target/callgraph-cli.jar, the same queries without starting Maven
+make cli               # optional: cli/target/callgraph-cli-VERSION.jar, the same queries without starting Maven
 make help              # all targets
 ```
 
@@ -105,9 +105,14 @@ By default it prints the call stacks that reach the method, from the static data
 run without Maven with the runnable jar (`make cli`), which starts much faster:
 
 ```bash
-java -jar target/callgraph-cli.jar static stacks 'MyService#total' --depth 8
-java -jar target/callgraph-cli.jar dynamic tree 'MyService#total' --module-dir my-module --only com.acme
+java -jar cli/target/callgraph-cli-0.1.0-SNAPSHOT.jar static stacks 'MyService#total' --depth 8
+java -jar cli/target/callgraph-cli-0.1.0-SNAPSHOT.jar dynamic tree 'MyService#total' --module-dir my-module --only com.acme
 ```
+
+The jar logs through SLF4J with Logback (`cli/src/main/resources/logback.xml`: messages on stderr,
+message only). The query results go to stdout, so they can be piped. In the plugin the same messages
+reach Maven's own logger.
+
 
 ### Parameters
 
@@ -117,6 +122,7 @@ java -jar target/callgraph-cli.jar dynamic tree 'MyService#total' --module-dir m
 | `dynamic` | `callgraph.phase` | `test` | the phase that runs the tests (`verify` for integration tests) |
 | | `callgraph.includes` / `callgraph.excludes` | Dremio, Calcite, Arrow / generated code | AspectJ patterns to measure |
 | | `callgraph.failOnTestFailure` | false | failing tests fail the build |
+| | `callgraph.logs.level` | INFO | log events are recorded with the call that logged them: the smallest level kept (`ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`), or `OFF` for none |
 | | `callgraph.weaverJar` | AspectJ 1.9.22.1, shipped | an `aspectjweaver.jar` to use as the agent instead, for classes newer than Java 22 |
 | | `callgraph.argLineProperty` | argLine | the property that carries the recorder flags into the test JVM; set it when the pom's surefire argLine is built from another property and ignores `-DargLine` (Dremio: `-Dcallgraph.argLineProperty=surefire.extra-args`) |
 | | `callgraph.addOpens` | true | adds `--add-opens java.base/java.lang=ALL-UNNAMED`, which the weaver needs on Java 17+; false for Java 8 test JVMs |
@@ -132,9 +138,10 @@ java -jar target/callgraph-cli.jar dynamic tree 'MyService#total' --module-dir m
 | | `callgraph.root` / `callgraph.outputDirectory` | folder Maven started in / `target/callgraph/static` | what to analyze, where to write |
 | `query` | `callgraph.method` | required | the method, a regex on ids like `com.acme.MyService#total` |
 | | `callgraph.source` | `static` | `static` or `dynamic` |
-| | `callgraph.command` | `stacks` | static: `stacks`, `callees`, `callers`, `list`, `path` (with `callgraph.to`); dynamic: `stacks`, `tree` |
+| | `callgraph.command` | `stacks` | static: `stacks`, `callees`, `callers`, `list`, `path` (with `callgraph.to`); dynamic: `stacks`, `tree`, `logs` |
 | | `callgraph.depth` / `callgraph.max` | tool default | most frames or levels / most stacks printed; -1 = no bound |
 | | `callgraph.only` | all | dynamic: id prefixes to keep, for example `com.acme` |
+| | `callgraph.level` / `callgraph.grep` | all / all | dynamic: smallest level and a regular expression for the log events that are shown (`logs`, and the log lines of `stacks` and `tree`) |
 | | `callgraph.thrownOnly` | false | dynamic `tree`: only the branches that lead to a frame that threw an exception, with their parents |
 | | `callgraph.index` / `callgraph.module` | `target/callgraph/static/raw/index.tsv` / folder Maven started in | which static index / dynamic module to read |
 
@@ -169,20 +176,23 @@ mvn verify -Dit.test=DynamicRecordingIT -Dtest=NoUnitTests -Dsurefire.failIfNoSp
 - **Unit tests** (`*Test`, Surefire) cover the report generation, the static analysis (it compiles
   small sample classes), the recorder (aggregation, exceptions, library lookup) and the plugin
   helpers.
-- **Integration tests** (`*IT`, Failsafe, JUnit 5 and **Testcontainers**, in `src/test/java/callgraph/it`)
+- **Integration tests** (`*IT`, Failsafe, JUnit 5 and **Testcontainers**, in `it/src/test/java/callgraph/it`)
   run the plugin the way a user does. They are self-contained: they need the sources of this
   project and Docker, nothing else, and they behave the same from `mvn verify`, from the IDE and
   from any working folder.
   - `PluginContainer` starts one container (Maven 3.9 on Java 21, plus JDK 11 and 17, built from
-    `src/test/docker/Dockerfile`). Its Maven repository is a Docker volume (`callgraph-it-m2`),
+    `it/src/test/resources/docker/Dockerfile`). Its Maven repository is a Docker volume (`callgraph-it-m2`),
     not your `~/.m2`: it caches downloads between runs and nothing is installed into the host. Only
     your `~/.m2/settings.xml` (proxy, mirrors) is mounted read-only.
-  - Before the first scenario the container builds the plugin **from the current sources** and
-    installs it into the volume, so the tests never run a stale plugin.
-  - `AbstractPluginIT` copies a sample project from `src/test/projects`, runs Maven in the
+  - Before the first scenario the container builds the collector and the plugin **from the current
+    sources** and installs them into the volume, so the tests never run a stale plugin.
+  - `AbstractPluginIT` copies a sample project from `it/src/test/resources/projects`, runs Maven in the
     container and returns the exit code and output.
   - Each scenario has an outcome decided by the design: the sample classes are compiled for Java
     11, which the bundled weaver reads, and the JVM of the tests varies.
+  - `LogCaptureIT`: a sample that logs through SLF4J, on Logback and on slf4j-simple: INFO, WARN and
+    ERROR events with the call that logged them, each once; levels, `OFF`, the `logs` query with
+    level and text filters.
   - `DynamicRecordingIT`: classes compiled for Java 11, 17 and 21 and tests on that JVM (the JVM
     really was that version, no weaver error, no class version warning, report, library list,
     recorded `ArithmeticException`); only the given tests run; failing tests are reported and do
@@ -208,14 +218,51 @@ mvn verify -Dit.test=DynamicRecordingIT -Dtest=NoUnitTests -Dsurefire.failIfNoSp
 Layout:
 
 ```
-src/main/java/callgraph/maven   the three goals (StaticMojo, DynamicMojo, QueryMojo) and helpers
-src/main/java/callgraph         static analysis, reports, queries (also used by the CLI jar)
-src/collector/java              loaded into the measured JVM, compiled for Java 11
-src/test/java                   unit tests; callgraph/it holds the Testcontainers integration tests
-src/test/projects               sample projects the integration tests run Maven on
-src/test/docker/Dockerfile      the test environment (Maven on Java 21, JDK 11 and 17)
-skill/SKILL.md                  the text for an LLM
+pom.xml                                      parent: versions, pinned plugins, the modules
+collector/                                   callgraph-collector, Java 11: runs in the measured JVM
+  src/main/java/callgraph/dynamic            recorder (Kieker writer, probes), recording format
+  src/test/java                              unit tests of the recorder
+core/                                        callgraph-core, Java 21: no Maven API
+  src/main/java/callgraph                    static analysis, reports, queries
+  src/test/java                              unit tests
+plugin/                                      callgraph-maven-plugin: the three goals
+  src/main/java/callgraph/maven              StaticMojo, DynamicMojo, QueryMojo and helpers
+  src/test/java                              unit tests
+cli/                                         callgraph-cli: runnable jar (shaded) for fast queries
+it/                                          callgraph-it: integration tests only (Testcontainers)
+  src/test/java/callgraph/it                 the ITs and their helpers
+  src/test/resources/projects                sample projects the ITs run Maven on
+  src/test/resources/docker/Dockerfile       the test environment (Maven on Java 21, JDK 11 and 17)
+skill/SKILL.md                               the text for an LLM
 ```
+
+## Log events
+
+`callgraph:dynamic` also records the log events of the tests, each with the call that logged it, so
+you can see which logs a test (or a method it called) produced and where.
+
+- Reports: under the call line a call logged from, `>> log LEVEL logger: message` (with `  xN` when
+  repeated), within the line budget of the tree.
+- Query: `callgraph:query -Dcallgraph.source=dynamic -Dcallgraph.command=logs
+  -Dcallgraph.method=...` prints the call branches that have log events, with
+  `-Dcallgraph.level=WARN` and `-Dcallgraph.grep=regex` as filters. `stacks` and `tree` show the log
+  lines too.
+- Two probes feed it. One watches the SLF4J call sites in the measured packages and works with any
+  SLF4J backend. The other watches Logback's appender call and adds the formatted message and the
+  exception for every logger (also libraries); when Logback is there the first one adds nothing, so
+  an event is recorded once.
+- Events go to the innermost measured method on the stack of the logging thread, found by the time
+  of the event against the time span of the call. An event logged where no measured call is running
+  (a thread the tests did not start outside any measured code, or a constructor of a class that is
+  not measured and has no measured caller) is not recorded.
+- Per call path at most 30 distinct messages are kept (the rest is counted), messages are cut at
+  300 characters, and at most 50 000 events wait for their call at any time.
+- It records what the logging framework would emit: a level that is off for a logger (for example
+  DEBUG with the default configuration of slf4j-simple) does not produce events. Dremio's test
+  configuration (`logback-test.xml`) sends `com.dremio` DEBUG to an appender that is not defined, so
+  nothing is printed there; the recorder should still see those events, since Logback calls its
+  appenders for every enabled event (not yet checked on Dremio).
+- `-Dcallgraph.logs.level=OFF` weaves neither log probe.
 
 ## Known limitations
 

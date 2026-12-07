@@ -9,8 +9,8 @@ SETTINGS ?= $(HOME)/.m2/settings.xml
 IT_MAVEN_ARGS ?=
 
 IT_OPTS = -Dit.mavenArgs=$(IT_MAVEN_ARGS)
-# Only the integration tests: no unit test matches this name.
-ONLY_ITS = -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false
+# Only the integration tests: they live in their own module.
+ONLY_ITS = -pl it
 
 VERSION := $(shell sed -n 's:^  <version>\(.*\)</version>$$:\1:p' pom.xml | head -1)
 
@@ -50,12 +50,11 @@ enable-prefix: ## add local.callgraph to pluginGroups in ~/.m2/settings.xml (kee
 	echo "registered; backup in $(SETTINGS).callgraph.bak"
 
 uninstall: ## remove the plugin from the local Maven repository
-	$(MVN) $(MVN_OPTS) dependency:purge-local-repository -DmanualInclude=local.callgraph:callgraph-maven-plugin -DreResolve=false
+	$(MVN) $(MVN_OPTS) dependency:purge-local-repository -DmanualInclude=local.callgraph:callgraph-maven-plugin,local.callgraph:callgraph-core,local.callgraph:callgraph-collector,local.callgraph:callgraph-parent -DreResolve=false
 
-cli: ## build target/callgraph-cli.jar, a runnable jar for fast queries
-	$(MVN) $(MVN_OPTS) -Pcli package -DskipTests -DskipITs
-	cp target/callgraph-maven-plugin-$(VERSION)-cli.jar target/callgraph-cli.jar
-	@echo "java -jar $(CURDIR)/target/callgraph-cli.jar"
+cli: ## build cli/target/callgraph-cli-VERSION.jar, a runnable jar for fast queries
+	$(MVN) $(MVN_OPTS) package -pl cli -am -DskipTests -DskipITs
+	@echo "java -jar $(CURDIR)/cli/target/callgraph-cli-$(VERSION).jar"
 
 # Integration tests (Testcontainers): a container builds the plugin from the current sources and runs Maven on
 # sample projects; its Maven repository is the Docker volume callgraph-it-m2, not ~/.m2.

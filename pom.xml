@@ -5,26 +5,33 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>local.callgraph</groupId>
-  <artifactId>callgraph-maven-plugin</artifactId>
+  <artifactId>callgraph-parent</artifactId>
   <version>0.1.0-SNAPSHOT</version>
-  <packaging>maven-plugin</packaging>
+  <packaging>pom</packaging>
 
-  <name>Callgraph Maven Plugin</name>
+  <name>Callgraph</name>
   <description>
     Call-chain context for LLMs and people: a static bytecode call graph and call trees recorded
     while tests run (calls, counts, times, exceptions, library versions), as Markdown.
   </description>
 
-  <prerequisites>
-    <maven>3.9.0</maven>
-  </prerequisites>
+  <modules>
+    <!-- recorder code that runs inside the JVM of the measured tests, and the recording format (Java 11) -->
+    <module>collector</module>
+    <!-- static analysis, reports and queries; no Maven API (Java 21) -->
+    <module>core</module>
+    <!-- the Maven plugin: the goals static, dynamic and query, a thin layer over core -->
+    <module>plugin</module>
+    <!-- runnable jar for fast queries without Maven -->
+    <module>cli</module>
+    <!-- integration tests only: Testcontainers, sample projects. Last, they test what is built above -->
+    <module>it</module>
+  </modules>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- The plugin runs in the Maven JVM, so Maven must run on Java 21. -->
     <maven.compiler.release>21</maven.compiler.release>
-    <!-- Loaded into the JVM of the tests that are measured, so it must run on old Java versions. -->
-    <collector.release>11</collector.release>
 
     <maven.api.version>3.9.9</maven.api.version>
     <plugin.tools.version>3.13.1</plugin.tools.version>
@@ -40,6 +47,8 @@
 
     <testcontainers.version>1.20.4</testcontainers.version>
     <slf4j.version>1.7.36</slf4j.version>
+    <!-- the logging backend of the command line jar; 1.2 is the line for Java 8 and later with SLF4J 1.7 -->
+    <logback.version>1.2.13</logback.version>
 
     <!-- Integration tests (*IT, Failsafe, Testcontainers) run in `mvn verify`; -DskipITs skips them. -->
     <skipITs>false</skipITs>
@@ -47,250 +56,105 @@
     <it.mavenArgs></it.mavenArgs>
   </properties>
 
-  <dependencies>
-    <dependency>
-      <groupId>org.apache.maven</groupId>
-      <artifactId>maven-plugin-api</artifactId>
-      <version>${maven.api.version}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.maven</groupId>
-      <artifactId>maven-core</artifactId>
-      <version>${maven.api.version}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.maven.plugin-tools</groupId>
-      <artifactId>maven-plugin-annotations</artifactId>
-      <version>${plugin.tools.version}</version>
-      <scope>provided</scope>
-    </dependency>
+  <dependencyManagement>
+    <dependencies>
+      <!--
+        The recorder libraries. Their versions are declared here and used by the collector (to
+        compile) and by the plugin (which hands the jars to the test JVM), so nothing is decided by
+        transitive resolution. The aspectj classifier of Kieker is not used: it bundles an old
+        AspectJ that cannot read class files newer than Java 16.
+      -->
+      <dependency>
+        <groupId>net.kieker-monitoring</groupId>
+        <artifactId>kieker</artifactId>
+        <version>${kieker.version}</version>
+        <exclusions>
+          <exclusion>
+            <groupId>*</groupId>
+            <artifactId>*</artifactId>
+          </exclusion>
+        </exclusions>
+      </dependency>
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-api</artifactId>
+        <version>${kieker.slf4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.jctools</groupId>
+        <artifactId>jctools-core</artifactId>
+        <version>${kieker.jctools.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.aspectj</groupId>
+        <artifactId>aspectjweaver</artifactId>
+        <version>${aspectj.version}</version>
+      </dependency>
 
-    <dependency>
-      <groupId>com.ibm.wala</groupId>
-      <artifactId>com.ibm.wala.core</artifactId>
-      <version>${wala.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>com.ibm.wala</groupId>
-      <artifactId>com.ibm.wala.util</artifactId>
-      <version>${wala.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>com.ibm.wala</groupId>
-      <artifactId>com.ibm.wala.shrike</artifactId>
-      <version>${wala.version}</version>
-    </dependency>
-    <!--
-      The recorder that runs inside the measured JVM. Its jars are taken from the plugin's own
-      dependencies and put on the classpath of the tests: Kieker (the probe and the monitoring
-      classes) and the two libraries it needs, with the versions its pom names, declared here so
-      nothing is decided by transitive resolution. The aspectj classifier of Kieker is not used: it
-      bundles an old AspectJ that cannot read class files newer than Java 16.
-    -->
-    <dependency>
-      <groupId>net.kieker-monitoring</groupId>
-      <artifactId>kieker</artifactId>
-      <version>${kieker.version}</version>
-      <exclusions>
-        <exclusion>
-          <groupId>*</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>org.slf4j</groupId>
-      <artifactId>slf4j-api</artifactId>
-      <version>${kieker.slf4j.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.jctools</groupId>
-      <artifactId>jctools-core</artifactId>
-      <version>${kieker.jctools.version}</version>
-    </dependency>
-    <!-- The agent that weaves the probe into the measured classes; it must read their class files. -->
-    <dependency>
-      <groupId>org.aspectj</groupId>
-      <artifactId>aspectjweaver</artifactId>
-      <version>${aspectj.version}</version>
-    </dependency>
-
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
-      <version>${junit.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.assertj</groupId>
-      <artifactId>assertj-core</artifactId>
-      <version>${assertj.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers</artifactId>
-      <version>${testcontainers.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.slf4j</groupId>
-      <artifactId>slf4j-simple</artifactId>
-      <version>${slf4j.version}</version>
-      <scope>test</scope>
-    </dependency>
-  </dependencies>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>${junit.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.assertj</groupId>
+        <artifactId>assertj-core</artifactId>
+        <version>${assertj.version}</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <build>
-    <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-compiler-plugin</artifactId>
-        <version>3.13.0</version>
-        <configuration>
-          <useIncrementalCompilation>false</useIncrementalCompilation>
-        </configuration>
-        <executions>
-          <execution>
-            <id>default-compile</id>
-            <phase>none</phase>
-          </execution>
-          <execution>
-            <id>compile-collector</id>
-            <phase>compile</phase>
-            <goals>
-              <goal>compile</goal>
-            </goals>
-            <configuration>
-              <release>${collector.release}</release>
-              <compileSourceRoots>
-                <compileSourceRoot>${project.basedir}/src/collector/java</compileSourceRoot>
-              </compileSourceRoots>
-            </configuration>
-          </execution>
-          <execution>
-            <id>compile-tool</id>
-            <phase>compile</phase>
-            <goals>
-              <goal>compile</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-plugin-plugin</artifactId>
-        <version>${plugin.tools.version}</version>
-        <configuration>
-          <goalPrefix>callgraph</goalPrefix>
-        </configuration>
-        <executions>
-          <execution>
-            <id>default-descriptor</id>
-            <phase>process-classes</phase>
-          </execution>
-        </executions>
-      </plugin>
-
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.5.2</version>
-      </plugin>
-
-      <!-- Pinned: the tests build this plugin with the Maven of a container, whose default
-           plugin versions may differ from the ones of the Maven that started the tests. -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-resources-plugin</artifactId>
-        <version>3.3.1</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
-        <version>3.4.2</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-install-plugin</artifactId>
-        <version>3.1.2</version>
-      </plugin>
-
-      <!--
-        Integration tests: *IT classes with Testcontainers, run by `mvn verify`. They need only the
-        sources of this project and Docker: a container builds and installs the plugin from the
-        current sources into its own Maven repository (a Docker volume) and runs Maven on sample
-        projects. Nothing is read from or installed into ~/.m2 of the host.
-      -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-failsafe-plugin</artifactId>
-        <version>3.5.2</version>
-        <configuration>
-          <includes>
-            <include>**/*IT.java</include>
-          </includes>
-          <trimStackTrace>false</trimStackTrace>
-          <systemPropertyVariables>
-            <it.mavenArgs>${it.mavenArgs}</it.mavenArgs>
-          </systemPropertyVariables>
-        </configuration>
-        <executions>
-          <execution>
-            <goals>
-              <goal>integration-test</goal>
-              <goal>verify</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
+    <!-- Pinned: the integration tests build this project with the Maven of a container, whose
+         default plugin versions may differ from the ones of the Maven that started the tests. -->
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.13.0</version>
+          <configuration>
+            <useIncrementalCompilation>false</useIncrementalCompilation>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.5.2</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <version>3.5.2</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.3.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.4.2</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>3.1.2</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-plugin-plugin</artifactId>
+          <version>${plugin.tools.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-shade-plugin</artifactId>
+          <version>3.6.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
   </build>
-
-  <profiles>
-    <!-- mvn -Pcli package: one runnable jar for fast queries (java -jar callgraph-cli.jar ...). -->
-    <profile>
-      <id>cli</id>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-shade-plugin</artifactId>
-            <version>3.6.0</version>
-            <executions>
-              <execution>
-                <phase>package</phase>
-                <goals>
-                  <goal>shade</goal>
-                </goals>
-                <configuration>
-                  <shadedArtifactAttached>true</shadedArtifactAttached>
-                  <shadedClassifierName>cli</shadedClassifierName>
-                  <createDependencyReducedPom>false</createDependencyReducedPom>
-                  <transformers>
-                    <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                      <mainClass>callgraph.Cli</mainClass>
-                    </transformer>
-                  </transformers>
-                  <filters>
-                    <filter>
-                      <artifact>*:*</artifact>
-                      <excludes>
-                        <exclude>META-INF/*.SF</exclude>
-                        <exclude>META-INF/*.DSA</exclude>
-                        <exclude>META-INF/*.RSA</exclude>
-                      </excludes>
-                    </filter>
-                  </filters>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-  </profiles>
 </project>
