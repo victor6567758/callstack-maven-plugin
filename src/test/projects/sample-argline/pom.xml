@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>local.callgraph.it</groupId>
+  <artifactId>sample-argline</artifactId>
+  <version>1.0</version>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- The tests of the plugin set the release (-Dmaven.compiler.release) and choose the JDK of the
+         test JVM (-Djvm) on the command line. -->
+    <maven.compiler.release>11</maven.compiler.release>
+    <callgraph.includes>sample..*</callgraph.includes>
+    <!-- like Dremio: the surefire argLine is built from own properties, and the project's argLine is
+         empty, which a -DargLine on the command line does not replace -->
+    <argLine/>
+    <test.extra-args/>
+    <test.argLine>-Xmx256m ${test.extra-args} @{argLine}</test.argLine>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.10.2</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+        <configuration>
+          <argLine>${test.argLine}</argLine>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>local.callgraph</groupId>
+        <artifactId>callgraph-maven-plugin</artifactId>
+        <!-- replaced with the version under test when the project is copied -->
+        <version>@project.version@</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>
