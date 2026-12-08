@@ -119,7 +119,8 @@ reach B" -> `path`. Without Maven, `java -jar callgraph-cli.jar static stacks PA
 Only modules that `callgraph:dynamic` ran have `<module>/target/callgraph/dynamic/`. If it is
 missing, say so or make it (section 1); do not guess.
 
-Reading order: `INDEX.md` (test classes, other entry classes, libraries with versions), then
+Reading order: `INDEX.md` (test classes with their `.log` files, other entry classes, libraries with
+versions), then
 `THREADS.md` (hot methods on threads the tests did not start), then the test class report
 (`<package>/<TestClass>.md`) or `callgraph:query` with `callgraph.source=dynamic` for one method
 across all threads.
@@ -161,7 +162,8 @@ across all threads.
 
 `callgraph:dynamic` writes the log events of the tests (default level INFO,
 `-Dcallgraph.logs.level=DEBUG|WARN|OFF`) in full and in order to `<TestClass>.log` next to the
-`<TestClass>.md` of that test class (`target/callgraph/dynamic/report/<package>/`). Read or grep it
+`<TestClass>.md` of that test class (`target/callgraph/dynamic/report/<package>/`); `INDEX.md` lists
+every test class with the link to its `.log` and the number of events. Read or grep it
 instead of asking the tool: one line per event, `time LEVEL [thread] logger (Class#method that
 logged) - message`, a stack trace on the lines after it. It holds the events of all threads during
 the time the class ran, so planner and executor threads are in it. Events outside every test class

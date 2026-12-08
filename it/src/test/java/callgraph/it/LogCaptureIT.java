@@ -71,7 +71,9 @@ class LogCaptureIT extends AbstractPluginIT {
     assertThat(result.exitCode()).as(result.output()).isZero();
     assertThat(read(project, REPORT)).contains("## Log events", "from all threads while this class ran",
         "[OrdersTest.log](OrdersTest.log)");
-    assertThat(read(project, "target/callgraph/dynamic/report/INDEX.md")).contains("## Log events");
+    assertThat(read(project, "target/callgraph/dynamic/report/INDEX.md")).contains(
+        "| Test class | Calls | Report | Log events |", "[sample/OrdersTest.md](sample/OrdersTest.md)",
+        "(sample/OrdersTest.log)");
   }
 
   @Test

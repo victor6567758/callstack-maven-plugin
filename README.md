@@ -259,7 +259,9 @@ logged, the message, and the stack trace on the lines that follow. Search it wit
   into the class's file, from any thread: work of planner and executor threads that the test waited
   for is there too. If two classes run at the same time (parallel tests), an event in both spans is
   written to both. Events outside every class go to `report/UNATTACHED.log`.
-- The class report has a "Log events" section that links its file, and `INDEX.md` mentions the files.
+- `INDEX.md` has a "Log events" column in its table: one row per test class with the link to its
+  `.log` and the number of events (and a link to `UNATTACHED.log`). The class report has a "Log
+  events" section that links the same file.
 - Two probes feed it. One watches the SLF4J call sites in the measured packages and works with any
   SLF4J backend. The other watches Logback's appender call and adds the formatted message and the
   exception for every logger (also libraries); when Logback is there the first one adds nothing, so

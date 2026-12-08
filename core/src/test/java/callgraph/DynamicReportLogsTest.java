@@ -42,8 +42,10 @@ class DynamicReportLogsTest {
     assertThat(Files.readString(directory.resolve("report/t/FooTest.md")))
         .contains("## Log events", "1 log event(s) from all threads", "[FooTest.log](FooTest.log)");
     assertThat(Files.readAllLines(directory.resolve("report/UNATTACHED.log"))).hasSize(1);
-    assertThat(Files.readString(directory.resolve("report/INDEX.md")))
-        .contains("## Log events", "[UNATTACHED.log](UNATTACHED.log) (1)");
+    assertThat(Files.readString(directory.resolve("report/INDEX.md"))).contains(
+        "| Test class | Calls | Report | Log events |",
+        "| `t.FooTest` | 0 | [t/FooTest.md](t/FooTest.md) | [1](t/FooTest.log) |",
+        "[UNATTACHED.log](UNATTACHED.log) (1)");
   }
 
   @Test
@@ -63,6 +65,7 @@ class DynamicReportLogsTest {
 
     assertThat(Files.readString(directory.resolve("report/t/FooTest.md"))).doesNotContain("Log events");
     assertThat(Files.exists(directory.resolve("report/t/FooTest.log"))).isFalse();
-    assertThat(Files.readString(directory.resolve("report/INDEX.md"))).doesNotContain("Log events");
+    assertThat(Files.readString(directory.resolve("report/INDEX.md")))
+        .contains("| Test class | Calls | Report |").doesNotContain("Log events");
   }
 }

@@ -123,17 +123,18 @@ public final class DynamicReport {
       long calls = report.trees().stream().mapToLong(tree -> countCalls(tree.children())).sum();
       index.add(new String[] {className, String.valueOf(calls), out.relativize(file).toString()});
     }
+    Map<String, Path> logFiles = new LinkedHashMap<>();
+    reportFiles.forEach((name, file) -> logFiles.put(name,
+        file.resolveSibling(file.getFileName().toString().replaceAll("\\.md$", ".log"))));
+    LogReports.Result logs = writeLogs(raw, out, reportFiles, logFiles);
     writeThreads(out, module, otherEntries, otherRoots);
-    writeIndex(out, module, index, otherEntries, libraries);
-    writeLogs(raw, out, reportFiles);
+    writeIndex(out, module, index, otherEntries, libraries, logs, logFiles);
     return index.size();
   }
 
   /** One log file next to each class report, with a link in the report; see {@link LogReports}. */
-  private void writeLogs(Path raw, Path out, Map<String, Path> reportFiles) throws IOException {
-    Map<String, Path> logFiles = new LinkedHashMap<>();
-    reportFiles.forEach((name, file) -> logFiles.put(name,
-        file.resolveSibling(file.getFileName().toString().replaceAll("\\.md$", ".log"))));
+  private LogReports.Result writeLogs(Path raw, Path out, Map<String, Path> reportFiles,
+      Map<String, Path> logFiles) throws IOException {
     LogReports.Result result = LogReports.write(raw, logFiles, out.resolve(UNATTACHED_LOG));
     if (result.truncated()) {
       LOG.warn("callgraph: the log events stopped being recorded at the limit; raise"
@@ -146,13 +147,7 @@ public final class DynamicReport {
           + " log event(s) from all threads while this class ran, in order, with the method that"
           + " logged each: [" + log + "](" + log + ")\n", StandardOpenOption.APPEND);
     }
-    if (result.unattached() > 0 || !result.eventsByClass().isEmpty()) {
-      Files.writeString(out.resolve("INDEX.md"), "\n## Log events\n\nEach class report has a `.log`"
-          + " next to it: every log event from all threads while the class ran, in order."
-          + (result.unattached() > 0 ? " Events outside every class: [" + UNATTACHED_LOG + "]("
-              + UNATTACHED_LOG + ") (" + result.unattached() + ")." : "") + "\n",
-          StandardOpenOption.APPEND);
-    }
+    return result;
   }
 
   /** Hot spots of the work that ran outside the test threads, summed over the whole run. */
@@ -315,14 +310,34 @@ public final class DynamicReport {
   }
 
   private static void writeIndex(Path out, String module, List<String[]> index,
-      List<String[]> otherEntries, Map<String, String> libraries) throws IOException {
+      List<String[]> otherEntries, Map<String, String> libraries, LogReports.Result logs,
+      Map<String, Path> logFiles) throws IOException {
     StringBuilder sb = new StringBuilder("# Dynamic call graphs: `").append(module).append("`\n\n");
     sb.append("Query any method across all recorded calls, including threads the tests did not"
         + " start (planner, executors):\n"
         + "`java -cp <callgraph.jar> callgraph.DynamicQuery stacks|tree PATTERN --module-dir DIR`\n\n");
-    sb.append("| Test class | Calls | Report |\n|---|---:|---|\n");
-    index.forEach(row -> sb.append("| `").append(row[0]).append("` | ").append(row[1])
-        .append(" | [").append(row[2]).append("](").append(row[2]).append(") |\n"));
+    boolean withLogs = !logs.eventsByClass().isEmpty() || logs.unattached() > 0;
+    sb.append(withLogs ? "| Test class | Calls | Report | Log events |\n|---|---:|---|---|\n"
+        : "| Test class | Calls | Report |\n|---|---:|---|\n");
+    index.forEach(row -> {
+      sb.append("| `").append(row[0]).append("` | ").append(row[1])
+          .append(" | [").append(row[2]).append("](").append(row[2]).append(") |");
+      if (withLogs) {
+        Long events = logs.eventsByClass().get(row[0]);
+        String log = events == null ? null : out.relativize(logFiles.get(row[0])).toString();
+        sb.append(events == null ? " - |" : " [" + events + "](" + log + ") |");
+      }
+      sb.append('\n');
+    });
+    if (withLogs) {
+      sb.append("\nThe log events are every log line of the tests, from all threads, in order, while"
+          + " the class ran; each line names the method that logged it.");
+      if (logs.unattached() > 0) {
+        sb.append(" Events outside every class: [").append(UNATTACHED_LOG).append("](")
+            .append(UNATTACHED_LOG).append(") (").append(logs.unattached()).append(").");
+      }
+      sb.append('\n');
+    }
     appendOtherEntries(sb, otherEntries);
     appendLibraries(sb, libraries);
     Files.createDirectories(out);
