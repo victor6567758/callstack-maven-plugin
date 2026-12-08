@@ -25,7 +25,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 public class QueryMojo extends AbstractMojo {
   private static final Set<String> STATIC_COMMANDS =
       Set.of("stacks", "callees", "callers", "list", "path");
-  private static final Set<String> DYNAMIC_COMMANDS = Set.of("stacks", "tree", "logs");
+  private static final Set<String> DYNAMIC_COMMANDS = Set.of("stacks", "tree");
 
   /** Which data to ask: static (from callgraph:static) or dynamic (from callgraph:dynamic). */
   @Parameter(property = "callgraph.source", defaultValue = "static")
@@ -33,8 +33,7 @@ public class QueryMojo extends AbstractMojo {
 
   /**
    * What to print. static: stacks (call stacks that reach the method, the default), callees,
-   * callers, list (matching methods), path (needs callgraph.to). dynamic: stacks, tree, logs (the log
-   * events recorded with the calls at and below the method).
+   * callers, list (matching methods), path (needs callgraph.to). dynamic: stacks, tree.
    */
   @Parameter(property = "callgraph.command", defaultValue = "stacks")
   private String command;
@@ -66,14 +65,6 @@ public class QueryMojo extends AbstractMojo {
   /** Dynamic: the module whose recordings are read; default is the folder Maven started in. */
   @Parameter(property = "callgraph.module")
   private File module;
-
-  /** Dynamic logs, stacks and tree: smallest log level shown (TRACE, DEBUG, INFO, WARN, ERROR). */
-  @Parameter(property = "callgraph.level")
-  private String level;
-
-  /** Dynamic: only log events whose text matches this regular expression. */
-  @Parameter(property = "callgraph.grep")
-  private String grep;
 
   /** Dynamic tree: only the branches that lead to a frame that threw an exception. */
   @Parameter(property = "callgraph.thrownOnly", defaultValue = "false")
@@ -107,12 +98,6 @@ public class QueryMojo extends AbstractMojo {
       }
       if (thrownOnly) {
         arguments.addAll(List.of("--thrown-only", "true"));
-      }
-      if (level != null && !level.isBlank()) {
-        arguments.addAll(List.of("--level", level));
-      }
-      if (grep != null && !grep.isBlank()) {
-        arguments.addAll(List.of("--grep", grep));
       }
     } else {
       Path indexFile = index == null

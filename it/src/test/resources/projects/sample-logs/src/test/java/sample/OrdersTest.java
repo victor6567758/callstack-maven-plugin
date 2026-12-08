@@ -11,6 +11,11 @@ class OrdersTest {
   }
 
   @Test
+  void workOnAnotherThreadIsLoggedThere() throws Exception {
+    assertEquals(3, new Orders().totalAsync(new int[] {1, 2, 3}));
+  }
+
+  @Test
   void saveLogsTheFailureItHandles() {
     new Orders().save();
   }

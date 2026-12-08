@@ -1,5 +1,7 @@
 package callgraph.dynamic;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Map;
@@ -47,9 +49,14 @@ public class Slf4jLogProbe {
     FormattingTuple formatted =
         MessageFormatter.arrayFormat((String) arguments[template], parameters(arguments, template));
     Throwable thrown = formatted.getThrowable();
-    LogCapture.record(level, ((Logger) target).getName(), formatted.getMessage(),
-        thrown == null ? null : thrown.getClass().getSimpleName() + ": " + thrown.getMessage(),
-        false);
+    LogCapture.record(level, ((Logger) target).getName(), Thread.currentThread().getName(),
+        formatted.getMessage(), thrown == null ? null : stackTrace(thrown), false);
+  }
+
+  private static String stackTrace(Throwable thrown) {
+    StringWriter text = new StringWriter();
+    thrown.printStackTrace(new PrintWriter(text));
+    return text.toString().stripTrailing();
   }
 
   /** The message is the first String argument; a Marker may come before it. */

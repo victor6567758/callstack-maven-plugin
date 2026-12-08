@@ -14,7 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.Deque;
 import java.util.ArrayDeque;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.TreeSet;
@@ -28,34 +27,29 @@ import java.util.regex.Pattern;
  * <pre>
  *   stacks PATTERN   call paths that reach a method, outermost frame first
  *   tree   PATTERN   what a method called, as a tree
- *   logs   PATTERN   the log events recorded with the calls at and below a method
  *   options: [--raw DIR | --module-dir DIR] [--depth N] [--max N] [--only PREFIXES]
- *            [--expand-leaves true] [--thrown-only true] [--level LEVEL] [--grep REGEX]
+ *            [--expand-leaves true] [--thrown-only true]
  * </pre>
  *
  * PATTERN is a regex matched against ids like {@code com.example.Foo#bar}. {@code --only} takes
  * comma separated id prefixes (for example {@code com.dremio}); other frames are hidden.
  */
 public final class DynamicQuery {
-  private static final List<String> LOG_LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
-
   private final PrintStream out;
   private final Map<String, String> libraries;
   private final List<String> only;
   private final boolean expandLeaves;
   /** Keeps the branches of a tree that lead to something wanted; null keeps all. */
   private final Predicate<Node> branchFilter;
-  private final Predicate<String> logFilter;
   private final Set<String> artifactsShown = new TreeSet<>();
 
   private DynamicQuery(PrintStream out, Map<String, String> libraries, List<String> only,
-      boolean expandLeaves, Predicate<Node> branchFilter, Predicate<String> logFilter) {
+      boolean expandLeaves, Predicate<Node> branchFilter) {
     this.out = out;
     this.libraries = libraries;
     this.only = only;
     this.expandLeaves = expandLeaves;
     this.branchFilter = branchFilter;
-    this.logFilter = logFilter;
   }
 
   public static void main(String[] argv) throws IOException {
@@ -76,28 +70,24 @@ public final class DynamicQuery {
       out.println("no recorded calls in " + raw);
       return;
     }
-    Predicate<String> logFilter = logFilter(args.get("level", "TRACE"), args.get("grep", ""));
-    Predicate<Node> branchFilter = branchFilter(argv[0], logFilter,
-        Boolean.parseBoolean(args.get("thrown-only", "false")));
+    Predicate<Node> branchFilter =
+        Boolean.parseBoolean(args.get("thrown-only", "false")) ? DynamicQuery::throwsBelow : null;
     DynamicQuery query = new DynamicQuery(out, Libraries.read(raw), prefixes(args.get("only", "")),
-        Boolean.parseBoolean(args.get("expand-leaves", "false")), branchFilter, logFilter);
+        Boolean.parseBoolean(args.get("expand-leaves", "false")), branchFilter);
     List<Hit> hits = find(roots, Pattern.compile(args.positional(0)));
-    boolean treeLike = argv[0].equals("tree") || argv[0].equals("logs");
-    if (branchFilter != null && treeLike) {
+    boolean tree = argv[0].equals("tree");
+    if (branchFilter != null && tree) {
       hits = hits.stream().filter(hit -> branchFilter.test(hit.target())).toList();
     }
     if (hits.isEmpty()) {
       out.println("no recorded call matches " + args.positional(0)
-          + (branchFilter == null || !treeLike ? ""
-              : argv[0].equals("logs") ? " with a log event at or below it"
-              : " with an exception below it"));
+          + (branchFilter == null || !tree ? "" : " with an exception below it"));
       return;
     }
     int max = args.getInt("max", 10);
     switch (argv[0]) {
       case "stacks" -> query.stacks(hits, args.positional(0), max);
       case "tree" -> query.trees(hits, args.positional(0), max, args.getInt("depth", 6));
-      case "logs" -> query.logs(hits, args.positional(0), max, args.getInt("depth", 6));
       default -> throw new IllegalArgumentException("unknown command " + argv[0]);
     }
     query.printLibraries();
@@ -123,7 +113,6 @@ public final class DynamicQuery {
           hidden = 0;
         }
         out.println("  " + (++frame) + ". " + describe(node));
-        printLogs(node, "     ");
       }
     }
   }
@@ -138,33 +127,8 @@ public final class DynamicQuery {
           + " frame(s):");
       Node target = hit.target();
       out.println("  " + describe(target));
-      printLogs(target, "    ");
       printChildren(visible(target.children.values()), 2, depth);
     }
-  }
-
-  private void logs(List<Hit> hits, String pattern, int max, int depth) {
-    out.println("Log events at and below `" + pattern + "`: " + hits.size()
-        + " distinct path(s), showing " + Math.min(max, hits.size()) + " (most called first)");
-    int number = 0;
-    for (Hit hit : hits.subList(0, Math.min(max, hits.size()))) {
-      out.println();
-      out.println("path " + (++number) + ", reached through " + (hit.path().size() - 1)
-          + " frame(s):");
-      Node target = hit.target();
-      out.println("  " + describe(target));
-      printLogs(target, "    ");
-      printChildren(visible(target.children.values()), 2, depth);
-    }
-  }
-
-  /** The log events of the node that pass --level and --grep, one line each. */
-  private void printLogs(Node node, String indent) {
-    node.logs.forEach((text, count) -> {
-      if (logFilter.test(text)) {
-        out.println(indent + ">> log " + text + (count > 1 ? "  x" + count : ""));
-      }
-    });
   }
 
   private void printChildren(List<Node> children, int level, int maxDepth) {
@@ -174,7 +138,7 @@ public final class DynamicQuery {
       if (branchFilter != null && !branchFilter.test(child)) {
         continue;
       }
-      boolean leaf = child.children.isEmpty() && child.thrown.isEmpty() && child.logs.isEmpty();
+      boolean leaf = child.children.isEmpty() && child.thrown.isEmpty();
       if (leaf && !expandLeaves) {
         leaves = leaves == null ? new StringJoiner(", ") : leaves;
         leaves.add(simpleId(child.id) + (child.calls > 1 ? " x" + child.calls : ""));
@@ -182,7 +146,6 @@ public final class DynamicQuery {
       }
       leaves = flushLeaves(leaves, indent);
       out.println(indent + describe(child));
-      printLogs(child, indent + "  ");
       List<Node> below = visible(child.children.values());
       if (below.isEmpty()) {
         continue;
@@ -279,38 +242,10 @@ public final class DynamicQuery {
     return csv.isBlank() ? List.of() : Arrays.stream(csv.split(",")).map(String::trim).toList();
   }
 
-  /** Which branches a command keeps: those with a log event (logs), or an exception (thrown-only). */
-  private static Predicate<Node> branchFilter(String command, Predicate<String> logFilter,
-      boolean thrownOnly) {
-    if (command.equals("logs")) {
-      return node -> logsBelow(node, logFilter);
-    }
-    return thrownOnly ? DynamicQuery::throwsBelow : null;
-  }
-
   /** Whether the node or anything below it ended with an exception. */
   private static boolean throwsBelow(Node node) {
     return !node.thrown.isEmpty()
         || node.children.values().stream().anyMatch(DynamicQuery::throwsBelow);
-  }
-
-  private static boolean logsBelow(Node node, Predicate<String> logFilter) {
-    return node.logs.keySet().stream().anyMatch(logFilter)
-        || node.children.values().stream().anyMatch(child -> logsBelow(child, logFilter));
-  }
-
-  /** Events of at least this level whose text matches the expression (empty matches all). */
-  private static Predicate<String> logFilter(String level, String grep) {
-    int minimum = LOG_LEVELS.indexOf(level.trim().toUpperCase(Locale.ROOT));
-    if (minimum < 0) {
-      throw new IllegalArgumentException("unknown level " + level + ", use " + LOG_LEVELS);
-    }
-    Pattern text = Pattern.compile(grep.isEmpty() ? ".*" : grep, Pattern.DOTALL);
-    return entry -> {
-      int space = entry.indexOf(' ');
-      int rank = space < 0 ? -1 : LOG_LEVELS.indexOf(entry.substring(0, space));
-      return (rank >= minimum || rank < 0) && text.matcher(entry).find();
-    };
   }
 
   private static List<Hit> find(Map<String, Node> roots, Pattern pattern) {

@@ -61,10 +61,6 @@ user which command you are about to run: builds and tests can take minutes.
   chain to `callgraph.to`). Dynamic also has `tree`.
 - `callgraph.depth`, `callgraph.max`: most frames or levels, most stacks (-1 = no bound).
 - `callgraph.only` (dynamic): id prefixes to keep, for example `com.acme`.
-- `callgraph.command=logs` (dynamic): the log events recorded with the calls at and below the
-  method, only the branches that have any (`>> log LEVEL logger: message  xN`).
-  `callgraph.level=WARN` and `callgraph.grep=<regex>` filter the events; `stacks` and `tree` show
-  the same lines under their frames.
 - `callgraph.thrownOnly=true` (dynamic `tree`): only the branches that lead to a frame that threw,
   with their parents. Use it on a generic frame to find where the exception starts.
 - `callgraph.index` (static), `callgraph.module` (dynamic): which data to read; the defaults are
@@ -163,15 +159,17 @@ across all threads.
 
 ### Logs of a test
 
-`callgraph:dynamic` records log events (default level INFO, `-Dcallgraph.logs.level=DEBUG|WARN|OFF`)
-with the call that logged them. To see what a test logged: `callgraph:query` with
-`callgraph.source=dynamic`, `callgraph.command=logs`, `callgraph.method='TestClass#testMethod'`,
-then narrow with `callgraph.level` and `callgraph.grep`. A log line sits under the method that
-called the logger, so it tells which step produced it; combine with `!! threw` lines to see the
-messages before a failure. An event with no measured method running is not recorded; a level the
-logger has switched off is not recorded either (for example DEBUG when the backend only logs INFO).
-If DEBUG logs are needed, rerun `callgraph:dynamic` with `-Dcallgraph.logs.level=DEBUG`; it can add
-many events, so filter with `callgraph.grep`.
+`callgraph:dynamic` writes the log events of the tests (default level INFO,
+`-Dcallgraph.logs.level=DEBUG|WARN|OFF`) in full and in order to `<TestClass>.log` next to the
+`<TestClass>.md` of that test class (`target/callgraph/dynamic/report/<package>/`). Read or grep it
+instead of asking the tool: one line per event, `time LEVEL [thread] logger (Class#method that
+logged) - message`, a stack trace on the lines after it. It holds the events of all threads during
+the time the class ran, so planner and executor threads are in it. Events outside every test class
+are in `report/UNATTACHED.log`. A log line names the method that logged it: use that with
+`callgraph:query` (`stacks`, `tree`) to see how the code got there, and `!! threw` lines to see which
+messages came before a failure. A level a logger has switched off is not recorded (for example DEBUG
+when the backend only logs INFO); to get DEBUG rerun `callgraph:dynamic` with
+`-Dcallgraph.logs.level=DEBUG`, it can be a lot, so grep.
 
 ### Performance questions
 

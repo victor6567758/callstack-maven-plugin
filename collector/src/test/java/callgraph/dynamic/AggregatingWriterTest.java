@@ -53,19 +53,12 @@ class AggregatingWriterTest {
   }
 
   @Test
-  void logEventsAreAttachedToTheCallThatWasRunningWhenTheyHappened() throws IOException {
-    LogRegistry.record(8, List.of("a.Service#work", "t.T#test"), 120, "INFO a.Service: working");
-    LogRegistry.record(8, List.of("t.T#test"), 300, "WARN t.T: done");
-    trace(8, 100, 200);
+  void windowsFileHasTheFirstStartAndLastEndOfTheEntryCallsOfEachClass() throws IOException {
+    trace(1, 100, 200);
+    trace(2, 1000, 1500);
     writer.onTerminating();
 
-    Map<String, Long> childLogs = new LinkedHashMap<>();
-    childLogs.put("INFO a.Service: working", 1L);
-    Map<String, Long> rootLogs = new LinkedHashMap<>();
-    rootLogs.put("WARN t.T: done", 1L);
-    Node root = readRoots().get("t.T#test");
-    assertThat(root.logs).isEqualTo(rootLogs);
-    assertThat(root.children.get("a.Service#work").logs).isEqualTo(childLogs);
+    assertThat(Files.readAllLines(only("windows-"))).containsExactly("t.T\t100\t2500");
   }
 
   @Test

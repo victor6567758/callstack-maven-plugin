@@ -69,8 +69,9 @@ public class DynamicMojo extends AbstractMojo {
   private boolean failOnTestFailure;
 
   /**
-   * Log events are recorded with the call that logged them: the smallest level kept, one of OFF,
-   * ERROR, WARN, INFO, DEBUG, TRACE. Works with SLF4J (any backend) and adds Logback details.
+   * Log events of the tests are recorded in full and written to a .log file next to the report of
+   * each test class. The smallest level kept: one of OFF, ERROR, WARN, INFO, DEBUG, TRACE. Works
+   * with SLF4J (any backend) and adds Logback details.
    */
   @Parameter(property = "callgraph.logs.level", defaultValue = "INFO")
   private String logLevel;

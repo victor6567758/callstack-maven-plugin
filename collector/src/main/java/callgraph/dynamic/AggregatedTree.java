@@ -16,14 +16,10 @@ import java.util.Map;
  * Call paths with totals. A path that is called many times is stored once. The file format is one
  * line per node, depth first: {@code depth<TAB>calls<TAB>nanos<TAB>Class#method}, optionally
  * followed by {@code <TAB>count:text} entries (separated by 0x1f) for exceptions the call ended
- * with, and then, in one more field of the same form, the log events of the call (an empty
- * exception field when there are none).
+ * with.
  */
 public final class AggregatedTree {
   private static final String THROWN_SEPARATOR = "\u001f";
-  /** Distinct log messages kept per call path; the rest is counted under {@link #MORE_LOGS}. */
-  private static final int MAX_LOGS = 30;
-  public static final String MORE_LOGS = "(more distinct log messages not kept)";
 
   private AggregatedTree() {}
 
@@ -33,15 +29,6 @@ public final class AggregatedTree {
       if (colon > 0) {
         node.thrown.merge(entry.substring(colon + 1), Long.parseLong(entry.substring(0, colon)),
             Long::sum);
-      }
-    }
-  }
-
-  private static void readLogs(String field, Node node) {
-    for (String entry : field.split(THROWN_SEPARATOR)) {
-      int colon = entry.indexOf(':');
-      if (colon > 0) {
-        node.addLog(entry.substring(colon + 1), Long.parseLong(entry.substring(0, colon)));
       }
     }
   }
@@ -59,26 +46,15 @@ public final class AggregatedTree {
     public final Map<String, Node> children = new LinkedHashMap<>();
     /** Exceptions the call ended with, as "Type: message", with how often. */
     public final Map<String, Long> thrown = new LinkedHashMap<>();
-    /** Log events of the call as "LEVEL logger: message", with how often; see MAX_LOGS. */
-    public final Map<String, Long> logs = new LinkedHashMap<>();
 
     public Node(String id) {
       this.id = id;
-    }
-
-    public void addLog(String text, long count) {
-      if (logs.containsKey(text) || logs.size() < MAX_LOGS) {
-        logs.merge(text, count, Long::sum);
-      } else {
-        logs.merge(MORE_LOGS, count, Long::sum);
-      }
     }
 
     public void merge(Node other) {
       calls += other.calls;
       nanos += other.nanos;
       other.thrown.forEach((text, count) -> thrown.merge(text, count, Long::sum));
-      other.logs.forEach(this::addLog);
       for (Node child : other.children.values()) {
         addChild(child);
       }
@@ -129,7 +105,7 @@ public final class AggregatedTree {
     try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
       String line;
       while ((line = reader.readLine()) != null) {
-        String[] parts = line.split("\t", 6);
+        String[] parts = line.split("\t", 5);
         if (parts.length < 4) {
           continue;
         }
@@ -137,11 +113,8 @@ public final class AggregatedTree {
         Node node = new Node(parts[3]);
         node.calls = Long.parseLong(parts[1]);
         node.nanos = Long.parseLong(parts[2]);
-        if (parts.length >= 5 && !parts[4].isEmpty()) {
+        if (parts.length == 5) {
           readThrown(parts[4], node);
-        }
-        if (parts.length == 6) {
-          readLogs(parts[5], node);
         }
         while (path.size() > depth) {
           path.remove(path.size() - 1);
@@ -164,11 +137,8 @@ public final class AggregatedTree {
 
   private static void writeNode(BufferedWriter writer, Node node, int depth) throws IOException {
     writer.write(depth + "\t" + node.calls + "\t" + node.nanos + "\t" + node.id);
-    if (!node.thrown.isEmpty() || !node.logs.isEmpty()) {
+    if (!node.thrown.isEmpty()) {
       writer.write("\t" + entries(node.thrown));
-    }
-    if (!node.logs.isEmpty()) {
-      writer.write("\t" + entries(node.logs));
     }
     writer.newLine();
     for (Node child : node.children.values()) {

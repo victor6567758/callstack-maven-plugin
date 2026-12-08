@@ -1,18 +1,13 @@
 package callgraph.dynamic;
 
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import kieker.monitoring.core.controller.MonitoringController;
-import kieker.monitoring.core.registry.ControlFlowRegistry;
 
 /**
- * Turns a log event into a registry entry for the monitored method that logged it. Two probes feed
- * it: the SLF4J call sites (any SLF4J backend) and Logback's appender call (formatted message,
- * exception). When Logback records an event, the SLF4J probe skips the same call.
+ * Turns a log event into a line of the log file, with the application method that logged it. Two
+ * probes feed it: the SLF4J call sites (any SLF4J backend) and Logback's appender call (formatted
+ * message, exception). When Logback records an event, the SLF4J probe skips the same call.
  */
 public final class LogCapture {
   /** Smallest level that is recorded: TRACE, DEBUG, INFO, WARN, ERROR or OFF. */
@@ -21,8 +16,7 @@ public final class LogCapture {
   private static final List<String> LEVELS = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
   private static final int OFF = 99;
   private static final int MIN_LEVEL = rank(System.getProperty(LEVEL_PROPERTY, "INFO"));
-  private static final int MAX_MESSAGE = 300;
-  private static final int MAX_CANDIDATES = 6;
+  private static final int MAX_MESSAGE = 10_000;
   private static final String[] INTERNAL = {
     "java.", "javax.", "jdk.", "sun.", "org.slf4j.", "ch.qos.logback.", "org.apache.logging.",
     "kieker.", "org.aspectj.", "callgraph."
@@ -49,9 +43,9 @@ public final class LogCapture {
     return rank >= 0 && MIN_LEVEL != OFF && rank >= MIN_LEVEL;
   }
 
-  /** Records an event; throwable is "Type: message" or null. Never throws. */
-  public static void record(String level, String logger, String message, String throwable,
-      boolean fromBackend) {
+  /** Records an event; throwable is the stack trace text or null. Never throws. */
+  public static void record(String level, String logger, String thread, String message,
+      String throwable, boolean fromBackend) {
     try {
       if (fromBackend) {
         BACKEND_SEEN.get()[0] = true;
@@ -59,42 +53,42 @@ public final class LogCapture {
       if (!wanted(level)) {
         return;
       }
-      List<String> methods = enclosingMethods();
-      if (methods.isEmpty()) {
+      String method = loggingMethod();
+      if (method == null) {
         return;
       }
-      long traceId = ControlFlowRegistry.INSTANCE.recallThreadLocalTraceId();
-      if (traceId < 0) {
-        return;
-      }
-      long time = MonitoringController.getInstance().getTimeSource().getTime();
-      LogRegistry.record(traceId, methods, time, text(level, logger, message, throwable));
+      LogFile.append(thread, level, logger, method, limit(message), throwable);
     } catch (RuntimeException | LinkageError ignored) {
       // monitoring must never change the behaviour of the monitored code
     }
   }
 
   /**
-   * The innermost methods of the application on the stack, as Class#method. Empty when the event
-   * comes from the monitoring itself (Kieker logs while it starts, and its registries must not be
-   * touched then: they are being initialized by this very call).
+   * The innermost application method on the stack, as Class#method, or an empty text when there is
+   * none. Null when the event comes from the monitoring itself: Kieker logs while it starts, and
+   * its registries must not be touched then, they are being initialized by this very call.
    */
-  private static List<String> enclosingMethods() {
+  private static String loggingMethod() {
     return WALKER.walk(frames -> {
-      Set<String> methods = new LinkedHashSet<>();
       for (Iterator<StackWalker.StackFrame> iterator = frames.iterator();
-          iterator.hasNext() && methods.size() < MAX_CANDIDATES; ) {
+          iterator.hasNext(); ) {
         StackWalker.StackFrame frame = iterator.next();
         String className = frame.getClassName();
-        if (methods.isEmpty() && className.startsWith("kieker.")) {
-          return List.<String>of();
+        if (className.startsWith("kieker.")) {
+          return null;
         }
-        if (!isInternal(className) && !frame.getMethodName().startsWith("ajc$")) {
-          methods.add(className + "#" + frame.getMethodName());
+        if (!isInternal(className) && !className.contains("$AjcClosure")
+            && !isWeaverMethod(frame.getMethodName())) {
+          return className + "#" + frame.getMethodName();
         }
       }
-      return new ArrayList<>(methods);
+      return "";
     });
+  }
+
+  /** Methods the weaver adds to a class: ajc$..., and the moved body of an around advice. */
+  private static boolean isWeaverMethod(String name) {
+    return name.startsWith("ajc$") || name.contains("_aroundBody");
   }
 
   private static boolean isInternal(String className) {
@@ -106,17 +100,9 @@ public final class LogCapture {
     return false;
   }
 
-  static String text(String level, String logger, String message, String throwable) {
-    String text = level + " " + logger + ": " + clean(String.valueOf(message));
-    if (throwable != null) {
-      text += " [" + clean(throwable) + "]";
-    }
-    return text;
-  }
-
-  private static String clean(String value) {
-    String cleaned = value.replaceAll("[\\t\\r\\n\\u001f]+", " ");
-    return cleaned.length() > MAX_MESSAGE ? cleaned.substring(0, MAX_MESSAGE) + "..." : cleaned;
+  private static String limit(String message) {
+    String text = String.valueOf(message);
+    return text.length() > MAX_MESSAGE ? text.substring(0, MAX_MESSAGE) + "..." : text;
   }
 
   private static int rank(String level) {

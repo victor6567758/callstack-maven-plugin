@@ -14,17 +14,16 @@ final class LogbackEvents {
       String level = String.valueOf(found.level.invoke(event));
       Object thrown = found.throwable.invoke(event);
       LogCapture.record(level, String.valueOf(found.logger.invoke(event)),
-          String.valueOf(found.message.invoke(event)), thrown == null ? null : describe(found, thrown),
-          true);
+          String.valueOf(found.thread.invoke(event)), String.valueOf(found.message.invoke(event)),
+          thrown == null ? null : stackTrace(found, thrown), true);
     } catch (ReflectiveOperationException | RuntimeException e) {
       // monitoring must never change the behaviour of the monitored code
     }
   }
 
-  private static String describe(Accessors found, Object thrown)
+  private static String stackTrace(Accessors found, Object thrown)
       throws ReflectiveOperationException {
-    String type = String.valueOf(found.thrownClass.invoke(thrown));
-    return type.substring(type.lastIndexOf('.') + 1) + ": " + found.thrownMessage.invoke(thrown);
+    return String.valueOf(found.stackTrace.invoke(null, thrown)).stripTrailing();
   }
 
   private static Accessors accessors(Object event) throws ReflectiveOperationException {
@@ -33,9 +32,10 @@ final class LogbackEvents {
       ClassLoader loader = event.getClass().getClassLoader();
       Class<?> events = Class.forName("ch.qos.logback.classic.spi.ILoggingEvent", false, loader);
       Class<?> throwables = Class.forName("ch.qos.logback.classic.spi.IThrowableProxy", false, loader);
+      Class<?> util = Class.forName("ch.qos.logback.classic.spi.ThrowableProxyUtil", false, loader);
       found = new Accessors(events.getMethod("getLevel"), events.getMethod("getLoggerName"),
-          events.getMethod("getFormattedMessage"), events.getMethod("getThrowableProxy"),
-          throwables.getMethod("getClassName"), throwables.getMethod("getMessage"));
+          events.getMethod("getThreadName"), events.getMethod("getFormattedMessage"),
+          events.getMethod("getThrowableProxy"), util.getMethod("asString", throwables));
       accessors = found;
     }
     return found;
@@ -44,19 +44,19 @@ final class LogbackEvents {
   private static final class Accessors {
     final Method level;
     final Method logger;
+    final Method thread;
     final Method message;
     final Method throwable;
-    final Method thrownClass;
-    final Method thrownMessage;
+    final Method stackTrace;
 
-    Accessors(Method level, Method logger, Method message, Method throwable, Method thrownClass,
-        Method thrownMessage) {
+    Accessors(Method level, Method logger, Method thread, Method message, Method throwable,
+        Method stackTrace) {
       this.level = level;
       this.logger = logger;
+      this.thread = thread;
       this.message = message;
       this.throwable = throwable;
-      this.thrownClass = thrownClass;
-      this.thrownMessage = thrownMessage;
+      this.stackTrace = stackTrace;
     }
   }
 }

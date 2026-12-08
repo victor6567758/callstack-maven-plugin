@@ -122,7 +122,7 @@ reach Maven's own logger.
 | `dynamic` | `callgraph.phase` | `test` | the phase that runs the tests (`verify` for integration tests) |
 | | `callgraph.includes` / `callgraph.excludes` | Dremio, Calcite, Arrow / generated code | AspectJ patterns to measure |
 | | `callgraph.failOnTestFailure` | false | failing tests fail the build |
-| | `callgraph.logs.level` | INFO | log events are recorded with the call that logged them: the smallest level kept (`ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`), or `OFF` for none |
+| | `callgraph.logs.level` | INFO | log events of the tests are written to a `.log` file per test class: the smallest level kept (`ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`), or `OFF` for none |
 | | `callgraph.weaverJar` | AspectJ 1.9.22.1, shipped | an `aspectjweaver.jar` to use as the agent instead, for classes newer than Java 22 |
 | | `callgraph.argLineProperty` | argLine | the property that carries the recorder flags into the test JVM; set it when the pom's surefire argLine is built from another property and ignores `-DargLine` (Dremio: `-Dcallgraph.argLineProperty=surefire.extra-args`) |
 | | `callgraph.addOpens` | true | adds `--add-opens java.base/java.lang=ALL-UNNAMED`, which the weaver needs on Java 17+; false for Java 8 test JVMs |
@@ -138,10 +138,9 @@ reach Maven's own logger.
 | | `callgraph.root` / `callgraph.outputDirectory` | folder Maven started in / `target/callgraph/static` | what to analyze, where to write |
 | `query` | `callgraph.method` | required | the method, a regex on ids like `com.acme.MyService#total` |
 | | `callgraph.source` | `static` | `static` or `dynamic` |
-| | `callgraph.command` | `stacks` | static: `stacks`, `callees`, `callers`, `list`, `path` (with `callgraph.to`); dynamic: `stacks`, `tree`, `logs` |
+| | `callgraph.command` | `stacks` | static: `stacks`, `callees`, `callers`, `list`, `path` (with `callgraph.to`); dynamic: `stacks`, `tree` |
 | | `callgraph.depth` / `callgraph.max` | tool default | most frames or levels / most stacks printed; -1 = no bound |
 | | `callgraph.only` | all | dynamic: id prefixes to keep, for example `com.acme` |
-| | `callgraph.level` / `callgraph.grep` | all / all | dynamic: smallest level and a regular expression for the log events that are shown (`logs`, and the log lines of `stacks` and `tree`) |
 | | `callgraph.thrownOnly` | false | dynamic `tree`: only the branches that lead to a frame that threw an exception, with their parents |
 | | `callgraph.index` / `callgraph.module` | `target/callgraph/static/raw/index.tsv` / folder Maven started in | which static index / dynamic module to read |
 
@@ -190,9 +189,10 @@ mvn verify -Dit.test=DynamicRecordingIT -Dtest=NoUnitTests -Dsurefire.failIfNoSp
     container and returns the exit code and output.
   - Each scenario has an outcome decided by the design: the sample classes are compiled for Java
     11, which the bundled weaver reads, and the JVM of the tests varies.
-  - `LogCaptureIT`: a sample that logs through SLF4J, on Logback and on slf4j-simple: INFO, WARN and
-    ERROR events with the call that logged them, each once; levels, `OFF`, the `logs` query with
-    level and text filters.
+  - `LogCaptureIT`: a sample that logs through SLF4J, on Logback and on slf4j-simple: the `.log`
+    file of the test class with INFO, WARN and ERROR events (each once, with the method and the
+    stack trace), the event of another thread, the link in the report, the levels, `OFF` and an
+    unknown level.
   - `DynamicRecordingIT`: classes compiled for Java 11, 17 and 21 and tests on that JVM (the JVM
     really was that version, no weaver error, no class version warning, report, library list,
     recorded `ArithmeticException`); only the given tests run; failing tests are reported and do
@@ -238,31 +238,42 @@ skill/SKILL.md                               the text for an LLM
 
 ## Log events
 
-`callgraph:dynamic` also records the log events of the tests, each with the call that logged it, so
-you can see which logs a test (or a method it called) produced and where.
+`callgraph:dynamic` also records the log events of the tests and writes them, in full and in order,
+to a file next to the report of each test class: `report/<package>/<TestClass>.log` beside
+`<TestClass>.md`. Nothing is aggregated.
 
-- Reports: under the call line a call logged from, `>> log LEVEL logger: message` (with `  xN` when
-  repeated), within the line budget of the tree.
-- Query: `callgraph:query -Dcallgraph.source=dynamic -Dcallgraph.command=logs
-  -Dcallgraph.method=...` prints the call branches that have log events, with
-  `-Dcallgraph.level=WARN` and `-Dcallgraph.grep=regex` as filters. `stacks` and `tree` show the log
-  lines too.
+```
+14:03:11.482 INFO  [main] sample.Orders (sample.Orders#total) - processing 2 amounts
+14:03:11.483 WARN  [main] sample.Orders (sample.Orders#total) - negative amount -2
+14:03:11.490 INFO  [orders-worker] sample.Orders (sample.Orders#lambda$totalAsync$0) - async work on 3 amounts
+14:03:11.495 ERROR [main] sample.Orders (sample.Orders#save) - cannot save
+java.lang.IllegalStateException: db down
+	at sample.Orders.save(Orders.java:27)
+```
+
+Time, level, thread, logger, then in brackets the innermost application method on the stack that
+logged, the message, and the stack trace on the lines that follow. Search it with grep.
+
+- Which events belong to a class: the time span in which the class ran, from the start of its first
+  entry call (a test method, a `@BeforeAll`) to the end of its last. Every event in that span goes
+  into the class's file, from any thread: work of planner and executor threads that the test waited
+  for is there too. If two classes run at the same time (parallel tests), an event in both spans is
+  written to both. Events outside every class go to `report/UNATTACHED.log`.
+- The class report has a "Log events" section that links its file, and `INDEX.md` mentions the files.
 - Two probes feed it. One watches the SLF4J call sites in the measured packages and works with any
   SLF4J backend. The other watches Logback's appender call and adds the formatted message and the
   exception for every logger (also libraries); when Logback is there the first one adds nothing, so
   an event is recorded once.
-- Events go to the innermost measured method on the stack of the logging thread, found by the time
-  of the event against the time span of the call. An event logged where no measured call is running
-  (a thread the tests did not start outside any measured code, or a constructor of a class that is
-  not measured and has no measured caller) is not recorded.
-- Per call path at most 30 distinct messages are kept (the rest is counted), messages are cut at
-  300 characters, and at most 50 000 events wait for their call at any time.
 - It records what the logging framework would emit: a level that is off for a logger (for example
   DEBUG with the default configuration of slf4j-simple) does not produce events. Dremio's test
   configuration (`logback-test.xml`) sends `com.dremio` DEBUG to an appender that is not defined, so
   nothing is printed there; the recorder should still see those events, since Logback calls its
   appenders for every enabled event (not yet checked on Dremio).
-- `-Dcallgraph.logs.level=OFF` weaves neither log probe.
+- The recording is the raw file `raw/logs-*.tsv` (see `LogEntries` for the format); the reports are
+  made from it together with `raw/windows-*.tsv`, the time span of each class.
+- At most one million events are recorded; a note in the output says when the limit was reached.
+  Messages are cut at 10 000 characters. The stack traces are kept in full.
+- `-Dcallgraph.logs.level=OFF` weaves neither log probe and writes no log files.
 
 ## Known limitations
 

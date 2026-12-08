@@ -269,13 +269,6 @@ public final class MarkdownRenderer {
       }
       node.thrown().forEach(text -> sb.append("  !! threw ").append(text));
       sb.append('\n');
-      for (String log : node.logs()) {
-        if (remainingTreeLines-- <= 0) {
-          treesTruncated = true;
-          return;
-        }
-        sb.append("  ".repeat(depth + 1)).append(">> log ").append(log).append('\n');
-      }
       if (node.children().isEmpty()) {
         continue;
       }

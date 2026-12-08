@@ -30,16 +30,19 @@ import org.slf4j.LoggerFactory;
  */
 public final class AggregatingWriter extends AbstractMonitoringWriter {
   private static final Logger LOG = LoggerFactory.getLogger(AggregatingWriter.class);
-  private static final String OUT_PROPERTY = "kieker.callgraph.out";
+  static final String OUT_PROPERTY = "kieker.callgraph.out";
   private static final long SNAPSHOT_INTERVAL_MILLIS = 60_000;
 
   private final Object lock = new Object();
   private final Map<Long, List<Map<String, Node>>> waitingByTrace = new HashMap<>();
   private final Map<String, Node> roots = new LinkedHashMap<>();
+  /** Per class of an entry call: when the first one started and the last one ended (Kieker time). */
+  private final Map<String, long[]> windows = new TreeMap<>();
   private final Path outputDirectory;
   private final LibraryResolver libraries = new LibraryResolver();
   private Path outputFile;
   private Path librariesFile;
+  private Path windowsFile;
   private long lastSnapshot = System.currentTimeMillis();
 
   public AggregatingWriter(Configuration configuration) {
@@ -59,6 +62,7 @@ public final class AggregatingWriter extends AbstractMonitoringWriter {
     String suffix = ProcessHandle.current().pid() + "-" + System.currentTimeMillis() + ".tsv";
     outputFile = outputDirectory.resolve("calls-" + suffix);
     librariesFile = outputDirectory.resolve("libraries-" + suffix);
+    windowsFile = outputDirectory.resolve("windows-" + suffix);
   }
 
   @Override
@@ -76,6 +80,7 @@ public final class AggregatingWriter extends AbstractMonitoringWriter {
     synchronized (lock) {
       save();
     }
+    LogFile.flush();
   }
 
   private void add(OperationExecutionRecord execution) {
@@ -87,8 +92,6 @@ public final class AggregatingWriter extends AbstractMonitoringWriter {
     if (thrown != null) {
       node.thrown.put(thrown, 1L);
     }
-    LogRegistry.take(execution.getTraceId(), node.id, execution.getTin(), execution.getTout())
-        .forEach(text -> node.addLog(text, 1L));
 
     List<Map<String, Node>> waiting =
         waitingByTrace.computeIfAbsent(execution.getTraceId(), id -> new ArrayList<>());
@@ -100,6 +103,9 @@ public final class AggregatingWriter extends AbstractMonitoringWriter {
     children.clear();
 
     if (depth == 0) {
+      windows.merge(AggregatedTree.classOf(node.id),
+          new long[] {execution.getTin(), execution.getTout()},
+          (known, added) -> new long[] {Math.min(known[0], added[0]), Math.max(known[1], added[1])});
       waitingByTrace.remove(execution.getTraceId());
       roots.merge(node.id, node, (existing, added) -> {
         existing.merge(added);
@@ -129,9 +135,17 @@ public final class AggregatingWriter extends AbstractMonitoringWriter {
     try {
       AggregatedTree.write(outputFile, roots);
       writeLibraries();
+      writeWindows();
     } catch (IOException e) {
       LOG.error("callgraph: cannot write {}", outputFile, e);
     }
+  }
+
+  /** One line per entry class: class, first start, last end; the log events are sorted by them. */
+  private void writeWindows() throws IOException {
+    List<String> lines = new ArrayList<>();
+    windows.forEach((name, window) -> lines.add(name + "\t" + window[0] + "\t" + window[1]));
+    Files.write(windowsFile, lines);
   }
 
   /** Records which artifact each class in the trees came from, for library version reporting. */

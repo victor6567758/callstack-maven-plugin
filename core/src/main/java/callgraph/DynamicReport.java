@@ -12,6 +12,7 @@ import callgraph.report.MarkdownRenderer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -43,6 +44,7 @@ public final class DynamicReport {
   private static final String DEFAULT_HIDE =
       "<clinit>$|\\$values$|#values$|#valueOf$|#access\\$\\d+$"
           + "|Protos?\\$|#forNumber$|#getNumber$|#getDefaultInstance$|#getUnknownFields$";
+  private static final String UNATTACHED_LOG = "UNATTACHED.log";
   private static final int MOST_CALLED_ROWS = 15;
   private static final int TOP_EDGES = 25;
   private static final int OTHER_ENTRY_ROWS = 30;
@@ -98,6 +100,7 @@ public final class DynamicReport {
     List<String[]> index = new ArrayList<>();
     List<String[]> otherEntries = new ArrayList<>();
     List<Node> otherRoots = new ArrayList<>();
+    Map<String, Path> reportFiles = new LinkedHashMap<>();
     for (Map.Entry<String, List<Node>> entry : entriesByClass.entrySet()) {
       String className = entry.getKey();
       String simple = className.substring(className.lastIndexOf('.') + 1);
@@ -116,12 +119,40 @@ public final class DynamicReport {
       Path file = out.resolve(packagePath).resolve(simple + ".md");
       Files.createDirectories(file.getParent());
       Files.writeString(file, renderer.render(report));
+      reportFiles.put(className, file);
       long calls = report.trees().stream().mapToLong(tree -> countCalls(tree.children())).sum();
       index.add(new String[] {className, String.valueOf(calls), out.relativize(file).toString()});
     }
     writeThreads(out, module, otherEntries, otherRoots);
     writeIndex(out, module, index, otherEntries, libraries);
+    writeLogs(raw, out, reportFiles);
     return index.size();
+  }
+
+  /** One log file next to each class report, with a link in the report; see {@link LogReports}. */
+  private void writeLogs(Path raw, Path out, Map<String, Path> reportFiles) throws IOException {
+    Map<String, Path> logFiles = new LinkedHashMap<>();
+    reportFiles.forEach((name, file) -> logFiles.put(name,
+        file.resolveSibling(file.getFileName().toString().replaceAll("\\.md$", ".log"))));
+    LogReports.Result result = LogReports.write(raw, logFiles, out.resolve(UNATTACHED_LOG));
+    if (result.truncated()) {
+      LOG.warn("callgraph: the log events stopped being recorded at the limit; raise"
+          + " -Dcallgraph.logs.level to keep fewer");
+    }
+    for (Map.Entry<String, Long> entry : result.eventsByClass().entrySet()) {
+      Path markdown = reportFiles.get(entry.getKey());
+      String log = logFiles.get(entry.getKey()).getFileName().toString();
+      Files.writeString(markdown, "\n## Log events\n\n" + entry.getValue()
+          + " log event(s) from all threads while this class ran, in order, with the method that"
+          + " logged each: [" + log + "](" + log + ")\n", StandardOpenOption.APPEND);
+    }
+    if (result.unattached() > 0 || !result.eventsByClass().isEmpty()) {
+      Files.writeString(out.resolve("INDEX.md"), "\n## Log events\n\nEach class report has a `.log`"
+          + " next to it: every log event from all threads while the class ran, in order."
+          + (result.unattached() > 0 ? " Events outside every class: [" + UNATTACHED_LOG + "]("
+              + UNATTACHED_LOG + ") (" + result.unattached() + ")." : "") + "\n",
+          StandardOpenOption.APPEND);
+    }
   }
 
   /** Hot spots of the work that ran outside the test threads, summed over the whole run. */
@@ -246,7 +277,6 @@ public final class DynamicReport {
     copy.calls = node.calls;
     copy.nanos = node.nanos;
     copy.thrown.putAll(node.thrown);
-    copy.logs.putAll(node.logs);
     addVisibleChildren(copy, node);
     return copy;
   }
@@ -264,7 +294,7 @@ public final class DynamicReport {
   private List<CallNode> toNodes(Collection<Node> nodes) {
     return nodes.stream()
         .map(node -> new CallNode(node.id, node.calls, node.nanos,
-            libraries.get(AggregatedTree.classOf(node.id)), thrownTexts(node), logTexts(node),
+            libraries.get(AggregatedTree.classOf(node.id)), thrownTexts(node),
             toNodes(node.children.values())))
         .toList();
   }
@@ -272,12 +302,6 @@ public final class DynamicReport {
   private static List<String> thrownTexts(Node node) {
     return node.thrown.entrySet().stream()
         .map(entry -> ThrownText.format(entry.getKey(), entry.getValue(), node.calls))
-        .toList();
-  }
-
-  private static List<String> logTexts(Node node) {
-    return node.logs.entrySet().stream()
-        .map(entry -> entry.getKey() + (entry.getValue() > 1 ? "  x" + entry.getValue() : ""))
         .toList();
   }
 
