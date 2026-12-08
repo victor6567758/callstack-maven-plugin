@@ -26,8 +26,8 @@ The tool is the Maven plugin `local.callgraph:callgraph-maven-plugin`:
 If `target/callgraph/` (or `<module>/target/callgraph/`) does not exist yet, produce it. Tell the
 user which command you are about to run: builds and tests can take minutes.
 
-    MAVEN_OPTS=-Xmx16g mvn callgraph:static
-    mvn callgraph:dynamic -pl MODULE -Dtest=SomeTest -Dcallgraph.includes='com.acme..*'
+    MAVEN_OPTS=-Xmx16g mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static
+    mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:dynamic -pl MODULE -Dtest=SomeTest -Dcallgraph.includes='com.acme..*'
 
 - `static` needs compiled classes (`target/classes`) and a lot of memory on a big project.
   `-Dcallgraph.mode=full` is the slower, more detailed class hierarchy graph (default `short`).
@@ -50,8 +50,8 @@ user which command you are about to run: builds and tests can take minutes.
 
 ## 2. Pull call stacks: `callgraph:query`
 
-    mvn callgraph:query -Dcallgraph.method='QueryContext#getCatalog'
-    mvn callgraph:query -Dcallgraph.source=dynamic -Dcallgraph.method='QueryContext#getCatalog' -Dcallgraph.only=com.acme
+    mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.method='QueryContext#getCatalog'
+    mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.source=dynamic -Dcallgraph.method='QueryContext#getCatalog' -Dcallgraph.only=com.acme
 
 `callgraph.method` is a regex fragment of a method id (`Class#method`). Parameters:
 

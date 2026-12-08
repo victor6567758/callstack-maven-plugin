@@ -45,17 +45,30 @@ make cli               # optional: cli/target/callgraph-cli-VERSION.jar, the sam
 make help              # all targets
 ```
 
-Without `enable-prefix` use the full name, for example
-`mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static`.
+The short name `callgraph:static` only works after `make enable-prefix`: Maven looks for a plugin
+by its prefix only in the groups listed in `pluginGroups`, and `local.callgraph` is not one of them
+until then (without it Maven says "No plugin found for prefix 'callgraph'"). The full name always
+works, and all examples below use it:
+`mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:<goal>` with the goal `static`, `dynamic`
+or `query`. The version is the one of `make install` (`0.1.0-SNAPSHOT`).
 
 ## Use in a real project
 
 Run Maven in the project you want to analyze; nothing has to change in its poms.
 
+**Check that it works** (analyzes nothing, writes nothing; needs the compiled classes of the project):
+
+```bash
+mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static -Dcallgraph.dryRun=true
+```
+
+It prints how many class folders and library jars it would analyze. Without `-Dcallgraph.dryRun=true`
+it does the analysis. The same flag works on `dynamic`.
+
 **Dynamic: the tests you give**
 
 ```bash
-mvn callgraph:dynamic -pl my-module -Dtest=MyServiceTest
+mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:dynamic -pl my-module -Dtest=MyServiceTest
 ```
 
 - It runs the tests of `my-module` selected by `-Dtest` (all tests of the module without it), in a
@@ -75,7 +88,7 @@ mvn callgraph:dynamic -pl my-module -Dtest=MyServiceTest
 **Static: everything compiled**
 
 ```bash
-MAVEN_OPTS=-Xmx16g mvn callgraph:static
+MAVEN_OPTS=-Xmx16g mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static
 ```
 
 - Run it in the folder that contains the modules; it scans every `target/classes` below it, so the
@@ -96,9 +109,9 @@ MAVEN_OPTS=-Xmx16g mvn callgraph:static
 **Query: pull the call stacks**
 
 ```bash
-mvn callgraph:query -Dcallgraph.method='MyService#total'
-mvn callgraph:query -Dcallgraph.source=dynamic -Dcallgraph.method='MyService#total' -Dcallgraph.only=com.acme
-mvn callgraph:query -Dcallgraph.command=callees -Dcallgraph.method='MyService#total' -Dcallgraph.depth=3
+mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.method='MyService#total'
+mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.source=dynamic -Dcallgraph.method='MyService#total' -Dcallgraph.only=com.acme
+mvn local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.command=callees -Dcallgraph.method='MyService#total' -Dcallgraph.depth=3
 ```
 
 By default it prints the call stacks that reach the method, from the static data. The same queries
@@ -113,6 +126,34 @@ The jar logs through SLF4J with Logback (`cli/src/main/resources/logback.xml`: m
 message only). The query results go to stdout, so they can be piped. In the plugin the same messages
 reach Maven's own logger.
 
+
+**Example: a Dremio checkout** (run in the repository root with the Maven wrapper)
+
+```bash
+# 1. static analysis of the compiled modules; add MAVEN_OPTS for a big code base
+MAVEN_OPTS=-Xmx24g ./mvnw -N local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static
+
+# 2. the same, only to see what would be analyzed
+./mvnw -N local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:static -Dcallgraph.dryRun=true
+
+# 3. dynamic: run one test with the recorder and write the reports and the log files
+./mvnw local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:dynamic -pl oss/sabot/kernel -Dtest=TestRollupCorrelatedSubquery -Dcallgraph.argLineProperty=surefire.extra-args -Dcallgraph.logs.level=DEBUG
+
+# 4. several test classes of a package, one report and one .log per class
+./mvnw local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:dynamic -pl oss/sabot/kernel -Dtest=TestCorrelation,GroupingTest,GroupSetTest -Dcallgraph.argLineProperty=surefire.extra-args
+
+# 5. call stacks of a method from the recording (the module path is relative to the root)
+./mvnw local.callgraph:callgraph-maven-plugin:0.1.0-SNAPSHOT:query -Dcallgraph.source=dynamic -Dcallgraph.module=oss/sabot/kernel -Dcallgraph.method='Pipeline#executeStage$' -Dcallgraph.command=tree -Dcallgraph.only=com.dremio,org.apache.calcite -Dcallgraph.thrownOnly=true
+```
+
+- `-N` keeps Maven on the root project, which is enough for `static` (it reads the `target/classes`
+  below the root itself). Do not combine `-N` with `-Dcallgraph.pullDependencies=true`.
+- `-Dcallgraph.argLineProperty=surefire.extra-args` is needed on Dremio: its surefire `argLine` is
+  built from that property and ignores `-DargLine`.
+- The modules the tested module depends on must be installed in `~/.m2` (the tests run in a second
+  Maven that builds only that module).
+- Results: `oss/sabot/kernel/target/callgraph/dynamic/report/INDEX.md` (start here, with the link to
+  each class's `.log`), `target/callgraph/static/report/` for the static analysis.
 
 ### Parameters
 
